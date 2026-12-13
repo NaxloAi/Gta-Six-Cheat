@@ -27,7 +27,8 @@ namespace {
 // UI and actions
 // -----------------------------------------------------------------------------
 
-constexpr DWORD kOpenKey = VK_F8; // F8; the handler blocks it from reaching other game/layer hotkeys.
+constexpr DWORD kOpenKey = VK_PRIOR; // Page Up is free in ViceHook's VODKA/layer hotkeys.
+constexpr DWORD kLegacyOpenKey = VK_F8; // Retained as an alias, but VODKA may consume F8 for its own hotkeys.
 constexpr DWORD kPadA = 0x580;
 constexpr DWORD kPadB = 0x581;
 constexpr DWORD kPadDpadUp = 0x588;
@@ -108,8 +109,12 @@ struct Signature {
 };
 
 // Function prologues checked against the source's recorded 1.0.2.1 build.
+constexpr Signature kHudSignature = {
+    static_cast<std::uint32_t>(kHudRva),
+    {0x48, 0x83, 0xEC, 0x48, 0x48, 0x8D, 0x44, 0x24, 0x40, 0x4C, 0x8D, 0x5C}
+};
+
 constexpr Signature kCoreSignatures[] = {
-    {static_cast<std::uint32_t>(kHudRva), {0x48, 0x83, 0xEC, 0x48, 0x48, 0x8D, 0x44, 0x24, 0x40, 0x4C, 0x8D, 0x5C}},
     {static_cast<std::uint32_t>(kBankRva), {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x1D, 0xA5, 0xFD, 0x09, 0x48}},
     {static_cast<std::uint32_t>(kStashRva), {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x9D, 0xA4, 0xFD, 0x09, 0x48}},
     {static_cast<std::uint32_t>(kCashRva), {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x4D, 0xA4, 0xFD, 0x09, 0x48}},
@@ -132,6 +137,7 @@ constexpr Signature kPaySignatures[] = {
 std::uintptr_t g_gameBase = 0;
 int g_coreState = 0; // 0 not checked, 1 supported, -1 unsupported
 int g_payState = 0;  // 0 not checked, 1 supported, -1 unsupported
+bool g_hudSupported = false; // optional refresh only; money functions do not depend on this callback
 std::string g_coreWhy;
 std::string g_payWhy;
 bool g_faulted = false;
@@ -283,9 +289,16 @@ bool checkCore(std::string* why = nullptr) {
         }
     }
 
+    std::uint8_t hudBytes[12]{};
+    g_hudSupported = peek(g_gameBase + kHudSignature.rva, hudBytes) &&
+                     std::memcmp(hudBytes, kHudSignature.bytes, sizeof(hudBytes)) == 0;
+    if (!g_hudSupported) {
+        logLine("MoneyMenu: optional wallet HUD refresh signature mismatch; refresh will be skipped");
+    }
+
     g_coreState = 1;
     g_coreWhy = "verified build 1.0.2.1";
-    logLine("MoneyMenu: game image and wallet function signatures verified for 1.0.2.1");
+    logLine("MoneyMenu: required wallet function signatures verified for 1.0.2.1");
     if (why) *why = g_coreWhy;
     return true;
 }
@@ -595,6 +608,10 @@ Outcome startCashCredit(std::int64_t amount) {
 }
 
 void postWalletHudMessage() {
+    if (!g_hudSupported) {
+        logLine("MoneyMenu: cash was credited; optional wallet HUD refresh was skipped because its signature was not verified");
+        return;
+    }
     std::int64_t cash = 0, bank = 0, stash = 0, total = 0;
     if (!guardedBalance(kCashRva, &cash) || !guardedBalance(kBankRva, &bank) ||
         !guardedBalance(kStashRva, &stash) || !guardedBalance(kTotalRva, &total)) {
@@ -820,18 +837,20 @@ void drawMenu() {
     if (g_pendingCash) {
         drawText("Cash transaction pending...", 0.22f, 0.724f, 0.016f, 0xFFD166FF, 0);
     }
-    drawText("F8: toggle   Up/Down: select   Enter or A: add   Esc or B: close",
+    drawText("Page Up: toggle (F8 alias)   Up/Down: select   Enter or A: add   Esc or B: close",
              0.22f, 0.775f, 0.014f, 0x91A4B2FF, 0);
 }
 
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
     if (wasDownBefore || isUpNow) return; // react only to a fresh key-down
 
-    if (key == kOpenKey) {
-        blockGameKey(static_cast<int>(kOpenKey));
+    if (key == kOpenKey || key == kLegacyOpenKey) {
+        blockGameKey(static_cast<int>(key));
         const bool open = !g_menuOpen.load();
         g_menuOpen.store(open);
         g_events.store(0);
+        logLine(open ? "MoneyMenu: menu toggled open" : "MoneyMenu: menu toggled closed");
+        showNotification(open ? "MoneyMenu: opening menu" : "MoneyMenu: closing menu");
         return;
     }
     if (!g_menuOpen.load()) return;
@@ -859,8 +878,8 @@ void processEvents() {
 void scriptMain() {
     keyboardHandlerRegister(onKeyboard);
     g_keyboardRegistered.store(true);
-    logLine("MoneyMenu: loaded. F8 opens the standalone menu; supported build is 1.0.2.1 only.");
-    showNotification("MoneyMenu loaded: F8 opens it.");
+    logLine("MoneyMenu: loaded. Page Up opens the standalone menu; F8 is also accepted but may conflict with VODKA hotkeys.");
+    showNotification("MoneyMenu loaded: Page Up opens it (F8 alias).");
 
     for (;;) {
         processEvents();
