@@ -43,7 +43,7 @@ if errorlevel 1 (
     echo ::error::ERROR: Could not configure the preinstalled MSVC x64 environment.
     exit /b 1
 )
-rem vcvars64.bat selects the x64 toolchain; verify the generated PE below.
+rem VsDevCmd selects the x64 toolchain; verify the generated PE below.
 where cl >nul 2>nul
 if errorlevel 1 (
     echo ::error::ERROR: MSVC cl.exe is unavailable after environment setup.

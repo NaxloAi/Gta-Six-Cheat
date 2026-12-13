@@ -32,4 +32,6 @@ SOFTWARE.
 
 A copy of the ViceHook 0.9.0 SDK is bundled in `SDK/` from the public plugin-template repository (commit `4ec0dec6c5a23bd019f4ed287bcf43e2a0719465`). ViceHook is by Ethan Aldrich: <https://github.com/0x000NULL/vicehook>, MIT. Its license is included as `SDK/LICENSE-vicehook`.
 
+The release installers also bundle the `ViceHook.dll` runtime from the official ViceHook `v0.9.0` Windows x64 release, solely as the MoneyMenu prerequisite. The installer installs it only when missing, or after explicit confirmation if an existing runtime is older or cannot be identified. The license is embedded in both installers, displayed in the installer’s About page, and included as a release asset; the source ZIP keeps `SDK/LICENSE-vicehook` unchanged.
+
 `SDK/inc/natives.h` is derived from the GTA VI NativeDB / ScriptHook VI NativeDB, licensed under CC BY 4.0; the attribution license is included as `SDK/LICENSE-nativedb`. `SDK/NOTICE.md` records the SDK origin and the required notices.

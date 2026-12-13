@@ -1,4 +1,4 @@
-name: Build MoneyMenu ASI
+name: Build MoneyMenu and installers
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build x64 plugin
+    name: Build x64 plugin and release installers
     runs-on: windows-2022
     steps:
       - name: Check out source
@@ -20,19 +20,94 @@ jobs:
         shell: cmd
         run: call money-menu\build-ci.cmd
 
-      - name: Upload MoneyMenu ASI
+      - name: Upload MoneyMenu ASI artifact
         uses: actions/upload-artifact@v7.0.2
         with:
           name: MoneyMenu-asi
           path: money-menu/MoneyMenu.asi
           if-no-files-found: error
 
-  # A one-time release job: it runs only for the specifically titled v1.0.0 release commit.
-  # The release is created only after the x64 build and artifact upload have succeeded.
+      - name: Read requested release version
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Prepare MoneyMenu v')
+        shell: pwsh
+        run: |
+          $message = (Get-Content $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json).head_commit.message
+          $subject = ($message -split "`n")[0].Trim()
+          if ($subject -notmatch '^Prepare MoneyMenu (v[0-9]+\.[0-9]+\.[0-9]+) release$') {
+            throw "Use a commit subject like 'Prepare MoneyMenu v1.2.0 release'."
+          }
+          $tag = $Matches[1]
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
+          Set-Content -Path 'release-assets/release-version.txt' -Value $tag -Encoding ascii -NoNewline
+
+      - name: Download and verify ViceHook runtime prerequisite
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Prepare MoneyMenu v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/0x000NULL/vicehook/releases/download/v0.9.0/ViceHook-0.9.0-windows-x64.zip'
+          $zipPath = Join-Path $env:RUNNER_TEMP 'ViceHook-0.9.0-windows-x64.zip'
+          $hashPath = "$zipPath.sha256"
+          Invoke-WebRequest -Uri $base -OutFile $zipPath
+          Invoke-WebRequest -Uri "$base.sha256" -OutFile $hashPath
+          $expected = ((Get-Content $hashPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw 'ViceHook runtime archive SHA-256 mismatch.' }
+          $extract = Join-Path $env:RUNNER_TEMP 'ViceHook-runtime'
+          Expand-Archive -Path $zipPath -DestinationPath $extract -Force
+          $dll = Get-ChildItem -Path $extract -Filter 'ViceHook.dll' -File -Recurse | Select-Object -First 1
+          if (-not $dll) { throw 'ViceHook.dll was not found in the official ViceHook release archive.' }
+          Copy-Item $dll.FullName 'release-assets/ViceHook.dll' -Force
+          Copy-Item 'money-menu/SDK/LICENSE-vicehook' 'release-assets/LICENSE-vicehook.txt' -Force
+          $runtimeHash = (Get-FileHash -Path 'release-assets/ViceHook.dll' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path 'release-assets/ViceHook.dll.sha256' -Value "$runtimeHash  ViceHook.dll" -Encoding ascii -NoNewline
+      - name: Build bilingual online and offline installers
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Prepare MoneyMenu v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "C# compiler not found: $csc" }
+          $source = (Resolve-Path 'money-menu/installer/MoneyMenuSetup.cs').Path
+          $assets = (Resolve-Path 'release-assets').Path
+          $shared = @(
+            '/nologo', '/target:winexe', '/platform:x64', '/codepage:65001',
+            '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll'
+          )
+          $runtimeResources = @(
+            "/resource:$assets\ViceHook.dll,MoneyMenuSetup.ViceHook.dll",
+            "/resource:$assets\ViceHook.dll.sha256,MoneyMenuSetup.ViceHook.dll.sha256",
+            "/resource:$assets\LICENSE-vicehook.txt,MoneyMenuSetup.LICENSE-vicehook.txt",
+            "/resource:$assets\release-version.txt,MoneyMenuSetup.release-version.txt"
+          )
+          # Generate a temporary checksum resource for the exact plugin built in this job.
+          $asiHash = (Get-FileHash -Path 'money-menu/MoneyMenu.asi' -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path 'release-assets/MoneyMenu.asi.sha256' -Value "$asiHash  MoneyMenu.asi" -Encoding ascii -NoNewline
+          $offline = $shared + @('/define:OFFLINE_SETUP', "/out:$assets\MoneyMenu-Setup-Offline.exe") + $runtimeResources + @(
+            "/resource:$((Resolve-Path 'money-menu/MoneyMenu.asi').Path),MoneyMenuSetup.MoneyMenu.asi",
+            "/resource:$((Resolve-Path 'release-assets/MoneyMenu.asi.sha256').Path),MoneyMenuSetup.MoneyMenu.asi.sha256",
+            $source
+          )
+          & $csc @offline
+          if ($LASTEXITCODE -ne 0) { throw 'Offline setup compilation failed.' }
+          $online = $shared + @('/define:ONLINE_SETUP', "/out:$assets\MoneyMenu-Setup-Online.exe") + $runtimeResources + @($source)
+          & $csc @online
+          if ($LASTEXITCODE -ne 0) { throw 'Online setup compilation failed.' }
+          Copy-Item 'money-menu/MoneyMenu.asi' 'release-assets/MoneyMenu.asi' -Force
+
+      - name: Upload release payload
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Prepare MoneyMenu v')
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: MoneyMenu-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+
   release:
-    name: Publish MoneyMenu v1.0.0
+    name: Publish versioned release
     needs: build
-    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Prepare MoneyMenu v1.0.0 release')
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Prepare MoneyMenu v')
     runs-on: windows-2022
     permissions:
       contents: write
@@ -40,32 +115,64 @@ jobs:
       - name: Check out release source
         uses: actions/checkout@v7.0.1
 
-      - name: Download built plugin
+      - name: Download release payload
         uses: actions/download-artifact@v8.0.2
         with:
-          name: MoneyMenu-asi
+          name: MoneyMenu-release-assets
           path: release-assets
 
-      - name: Package source bundle
+      - name: Package source and generate checksums
         shell: pwsh
         run: |
-          $paths = @(
-            'money-menu',
-            '.github/workflows/build-asi.yml',
-            '.gitignore',
-            '.gitattributes'
-          )
+          $ErrorActionPreference = 'Stop'
+          $paths = @('money-menu', '.github/workflows/build-asi.yml', '.gitignore', '.gitattributes')
           Compress-Archive -Path $paths -DestinationPath 'release-assets/MoneyMenu-source.zip' -CompressionLevel Optimal
+          $names = @(
+            'MoneyMenu.asi',
+            'MoneyMenu-Setup-Online.exe',
+            'MoneyMenu-Setup-Offline.exe',
+            'ViceHook.dll',
+            'MoneyMenu-source.zip'
+          )
+          $lines = foreach ($name in $names) {
+            $hash = (Get-FileHash -Path "release-assets/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          Set-Content -Path 'release-assets/SHA256SUMS.txt' -Value $lines -Encoding ascii
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          gh release create v1.0.0 `
+          $ErrorActionPreference = 'Stop'
+          $subject = ($env:RELEASE_COMMIT_MESSAGE -split "`n")[0].Trim()
+          if ($subject -notmatch '^Prepare MoneyMenu (v[0-9]+\.[0-9]+\.[0-9]+) release$') {
+            throw 'The release commit subject does not contain a valid version tag.'
+          }
+          $tag = $Matches[1]
+          $notes = @'
+          Windows x64 installers and plugin for offline Story Mode.
+          Assets include the online and offline bilingual setup, MoneyMenu.asi, ViceHook 0.9.0 runtime prerequisite, source bundle and SHA256SUMS.txt.
+          The offline setup bundles the same MoneyMenu.asi version as this release. The online setup downloads the latest published release and verifies SHA-256 before installation.
+          Not tested in-game. No Kerosene runtime dependency.
+          '@
+          $assets = @(
+            'release-assets/MoneyMenu.asi',
+            'release-assets/MoneyMenu-Setup-Online.exe',
+            'release-assets/MoneyMenu-Setup-Offline.exe',
+            'release-assets/ViceHook.dll',
+            'release-assets/LICENSE-vicehook.txt',
+            'release-assets/MoneyMenu.asi.sha256',
+            'release-assets/ViceHook.dll.sha256',
+            'release-assets/MoneyMenu-source.zip',
+            'release-assets/SHA256SUMS.txt'
+          )
+          gh release create $tag `
             --repo $env:GITHUB_REPOSITORY `
             --target $env:GITHUB_SHA `
-            --title 'MoneyMenu v1.0.0' `
-            --notes 'Windows x64 CI build. Includes source and bundled SDK notices. Not tested in-game; offline Story Mode only. No Kerosene runtime dependency.' `
-            'release-assets/MoneyMenu.asi' `
-            'release-assets/MoneyMenu-source.zip'
+            --title "MoneyMenu $tag" `
+            --notes $notes `
+            $assets
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }
