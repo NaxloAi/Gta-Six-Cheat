@@ -33,11 +33,15 @@ constexpr DWORD kPadA = 0x580;
 constexpr DWORD kPadB = 0x581;
 constexpr DWORD kPadDpadUp = 0x588;
 constexpr DWORD kPadDpadDown = 0x589;
+constexpr DWORD kPadDpadLeft = 0x58A;
+constexpr DWORD kPadDpadRight = 0x58B;
 
 constexpr std::uint32_t kEventUp = 1u << 0;
 constexpr std::uint32_t kEventDown = 1u << 1;
 constexpr std::uint32_t kEventSelect = 1u << 2;
 constexpr std::uint32_t kEventClose = 1u << 3;
+constexpr std::uint32_t kEventPreviousTab = 1u << 4;
+constexpr std::uint32_t kEventNextTab = 1u << 5;
 
 struct MenuAction {
     bool bank;
@@ -45,24 +49,43 @@ struct MenuAction {
 };
 
 const MenuAction kActions[] = {
-    {false, 1000}, {false, 5000}, {false, 10000}, {false, 20000},
-    {true, 1000}, {true, 5000}, {true, 15000}, {true, 50000},
-    {true, 100000}, {true, 500000}, {true, 1000000}, {true, 10000000},
-    {true, 100000000}, {true, 999999999}
+    // Pocket cash: presets stay within the documented $20,000 cap.
+    {false, 250}, {false, 500}, {false, 1000}, {false, 2500},
+    {false, 5000}, {false, 10000}, {false, 15000}, {false, 20000},
+    // BuckMe bank: quick small, medium, large and maximum additions.
+    {true, 1000}, {true, 2500}, {true, 5000}, {true, 10000}, {true, 25000},
+    {true, 50000}, {true, 75000}, {true, 100000}, {true, 250000},
+    {true, 500000}, {true, 750000}, {true, 1000000}, {true, 2500000},
+    {true, 5000000}, {true, 10000000}, {true, 25000000}, {true, 50000000},
+    {true, 100000000}, {true, 250000000}, {true, 500000000}, {true, 999999999}
 };
 
+constexpr int kWalletPresetCount = 8;
 constexpr int kActionCount = static_cast<int>(sizeof(kActions) / sizeof(kActions[0]));
-constexpr int kVisibleRows = 7;
+constexpr int kBankPresetCount = kActionCount - kWalletPresetCount;
+constexpr int kVisibleRows = 8;
+static_assert(kWalletPresetCount == 8, "Wallet tab label and preset count must match");
+static_assert(kBankPresetCount == 21, "BuckMe tab label and preset count must match");
 
 std::atomic<bool> g_menuOpen{false};
 std::atomic<std::uint32_t> g_events{0};
 std::atomic<bool> g_keyboardRegistered{false};
 int g_selection = 0;
+int g_activeTab = 0; // 0 = wallet, 1 = BuckMe bank
 
 std::string g_walletText = "N/A";
 std::string g_bankText = "N/A";
 std::string g_statusText = "Waiting for Story Mode...";
 std::uint64_t g_nextBalanceRefresh = 0;
+
+int activePresetCount() {
+    return g_activeTab == 0 ? kWalletPresetCount : kBankPresetCount;
+}
+
+const MenuAction& selectedAction() {
+    const int offset = g_activeTab == 0 ? 0 : kWalletPresetCount;
+    return kActions[offset + g_selection];
+}
 
 // -----------------------------------------------------------------------------
 // Build-specific wallet access
@@ -720,9 +743,9 @@ void runSelectedAction() {
         notify("Cash is still being confirmed; wait a moment.");
         return;
     }
-    if (g_selection < 0 || g_selection >= kActionCount) return;
+    if (g_selection < 0 || g_selection >= activePresetCount()) return;
 
-    const MenuAction& action = kActions[g_selection];
+    const MenuAction& action = selectedAction();
     if (!action.bank) {
         const Outcome out = startCashCredit(action.amount);
         if (out.code == ResultCode::Pending) {
@@ -805,40 +828,81 @@ void refreshBalances() {
 }
 
 std::string actionLabel(const MenuAction& action) {
-    return std::string("+ ") + formatMoney(action.amount) + (action.bank ? "   BuckMe bank" : "   Wallet cash");
+    const std::string amount = std::string("+ ") + formatMoney(action.amount);
+    return action.bank && action.amount == 999999999 ? std::string("MAX  |  ") + amount : amount;
 }
 
 void drawMenu() {
     refreshBalances();
 
-    drawRect(0.18f, 0.15f, 0.64f, 0.69f, 0x0D151EEB);
-    drawRect(0.18f, 0.15f, 0.64f, 0.065f, 0x16A99BFF);
-    drawText("STORY MODE MONEY MENU", 0.50f, 0.168f, 0.026f, 0xFFFFFFFF, 1);
-
-    const std::string balances = "Wallet: " + g_walletText + "     BuckMe: " + g_bankText;
-    drawText(balances.c_str(), 0.22f, 0.238f, 0.020f, 0xE8F1F5FF, 0);
-    drawText(g_statusText.c_str(), 0.22f, 0.274f, 0.014f, 0xA9BBC7FF, 0);
-
+    const bool bankTab = g_activeTab == 1;
+    const int count = activePresetCount();
     int first = std::max(0, g_selection - kVisibleRows + 1);
-    first = std::min(first, std::max(0, kActionCount - kVisibleRows));
-    const float top = 0.316f;
-    const float rowHeight = 0.055f;
+    first = std::min(first, std::max(0, count - kVisibleRows));
 
+    // Dark glass panel, restrained cyan/teal accents, generous spacing and clear hierarchy.
+    drawRect(0.14f, 0.08f, 0.72f, 0.84f, 0x080D15F8);
+    drawRect(0.14f, 0.08f, 0.72f, 0.006f, 0x39D5C5FF);
+    drawRect(0.14f, 0.08f, 0.004f, 0.84f, 0x39D5C5FF);
+
+    drawText("MONEY MENU", 0.18f, 0.108f, 0.030f, 0xF3F8FCFF, 0);
+    drawText("STORY MODE  /  ADD-ONLY PRESETS", 0.18f, 0.158f, 0.013f, 0x8FA4B7FF, 0);
+    drawRect(0.695f, 0.112f, 0.125f, 0.040f, 0x142A35F5);
+    drawText("ADD ONLY", 0.757f, 0.124f, 0.011f, 0x69E3C9FF, 1);
+
+    drawRect(0.18f, 0.205f, 0.30f, 0.096f, 0x121D29F5);
+    drawRect(0.50f, 0.205f, 0.30f, 0.096f, 0x121D29F5);
+    drawRect(0.18f, 0.205f, 0.004f, 0.096f, 0x49D6AFFF);
+    drawRect(0.50f, 0.205f, 0.004f, 0.096f, 0x54B8F0FF);
+    drawText("POCKET CASH", 0.205f, 0.218f, 0.012f, 0x8FA4B7FF, 0);
+    drawText(g_walletText.c_str(), 0.205f, 0.247f, 0.022f, 0xE8FFF7FF, 0);
+    drawText("BUCKME BANK", 0.525f, 0.218f, 0.012f, 0x8FA4B7FF, 0);
+    drawText(g_bankText.c_str(), 0.525f, 0.247f, 0.022f, 0xEAF6FFFF, 0);
+
+    drawRect(0.18f, 0.316f, 0.62f, 0.034f, 0x101923F5);
+    drawRect(0.18f, 0.316f, 0.003f, 0.034f, 0x8FA4B7FF);
+    drawText(g_statusText.c_str(), 0.195f, 0.325f, 0.012f, 0xB7C5D1FF, 0);
+
+    const std::uint32_t walletTabColor = bankTab ? 0x121D29F5 : 0x174236F5;
+    const std::uint32_t bankTabColor = bankTab ? 0x183A52F5 : 0x121D29F5;
+    drawRect(0.18f, 0.370f, 0.30f, 0.046f, walletTabColor);
+    drawRect(0.50f, 0.370f, 0.30f, 0.046f, bankTabColor);
+    drawText("WALLET PRESETS  08", 0.33f, 0.384f, 0.014f,
+             bankTab ? 0x91A4B7FF : 0x78F0C5FF, 1);
+    drawText("BUCKME PRESETS  21", 0.65f, 0.384f, 0.014f,
+             bankTab ? 0x77CCFFFF : 0x91A4B7FF, 1);
+
+    drawText(bankTab ? "Choose an amount to add to BuckMe" : "Choose an amount to add to pocket cash",
+             0.19f, 0.427f, 0.012f, 0x91A4B7FF, 0);
+    char counter[48]{};
+    std::snprintf(counter, sizeof(counter), "%02d / %02d", g_selection + 1, count);
+    drawText(counter, 0.79f, 0.427f, 0.012f, 0x91A4B7FF, 2);
+
+    const float top = 0.454f;
+    const float rowHeight = 0.044f;
     for (int row = 0; row < kVisibleRows; ++row) {
         const int index = first + row;
-        if (index >= kActionCount) break;
+        if (index >= count) break;
         const float y = top + row * rowHeight;
-        if (index == g_selection) drawRect(0.205f, y - 0.006f, 0.59f, 0.047f, 0x227F82D9);
-        const std::string label = actionLabel(kActions[index]);
-        drawText(label.c_str(), 0.225f, y, 0.019f,
-                 index == g_selection ? 0xFFFFFFFF : 0xC6D2DAFF, 0);
+        const int actionOffset = bankTab ? kWalletPresetCount : 0;
+        const MenuAction& rowAction = kActions[actionOffset + index];
+        const bool selected = index == g_selection;
+        drawRect(0.18f, y, 0.62f, 0.038f,
+                 selected ? (bankTab ? 0x17364BF5 : 0x173C32F5) : 0x0D151FF0);
+        if (selected) drawRect(0.18f, y, 0.004f, 0.038f, bankTab ? 0x54B8F0FF : 0x49D6AFFF);
+        const std::string label = actionLabel(rowAction);
+        drawText(label.c_str(), 0.205f, y + 0.008f, 0.016f,
+                 selected ? 0xF5FAFFFF : 0xC0CDD8FF, 0);
+        drawText(selected ? "ENTER TO ADD" : "ADD", 0.785f, y + 0.011f, 0.010f,
+                 selected ? (bankTab ? 0x77CCFFFF : 0x78F0C5FF) : 0x6F8294FF, 2);
     }
 
     if (g_pendingCash) {
-        drawText("Cash transaction pending...", 0.22f, 0.724f, 0.016f, 0xFFD166FF, 0);
+        drawText("WALLET TRANSACTION PENDING...", 0.19f, 0.817f, 0.012f, 0xFFD166FF, 0);
     }
-    drawText("Page Up: toggle (F8 alias)   Up/Down: select   Enter or A: add   Esc or B: close",
-             0.22f, 0.775f, 0.014f, 0x91A4B2FF, 0);
+    drawRect(0.18f, 0.846f, 0.62f, 0.0015f, 0x314050C0);
+    drawText("PAGE UP / F8  toggle     LEFT / RIGHT  category     UP / DOWN  preset     ENTER  add     ESC  close",
+             0.19f, 0.866f, 0.011f, 0x91A4B7FF, 0);
 }
 
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
@@ -858,6 +922,8 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUp
     std::uint32_t event = 0;
     if (key == VK_UP || key == kPadDpadUp) event = kEventUp;
     else if (key == VK_DOWN || key == kPadDpadDown) event = kEventDown;
+    else if (key == VK_LEFT || key == kPadDpadLeft) event = kEventPreviousTab;
+    else if (key == VK_RIGHT || key == kPadDpadRight) event = kEventNextTab;
     else if (key == VK_RETURN || key == kPadA) event = kEventSelect;
     else if (key == VK_ESCAPE || key == VK_BACK || key == kPadB) event = kEventClose;
     if (event) g_events.fetch_or(event);
@@ -870,8 +936,15 @@ void processEvents() {
         return;
     }
     if (!g_menuOpen.load()) return;
-    if (events & kEventUp) g_selection = (g_selection + kActionCount - 1) % kActionCount;
-    if (events & kEventDown) g_selection = (g_selection + 1) % kActionCount;
+    if (events & (kEventPreviousTab | kEventNextTab)) {
+        g_activeTab = 1 - g_activeTab;
+        g_selection = 0;
+        g_nextBalanceRefresh = 0;
+        notify(g_activeTab == 0 ? "Wallet presets selected." : "BuckMe bank presets selected.");
+    }
+    const int count = activePresetCount();
+    if (events & kEventUp) g_selection = (g_selection + count - 1) % count;
+    if (events & kEventDown) g_selection = (g_selection + 1) % count;
     if (events & kEventSelect) runSelectedAction();
 }
 
