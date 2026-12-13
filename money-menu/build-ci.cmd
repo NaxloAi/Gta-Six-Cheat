@@ -47,6 +47,13 @@ rem vcvars64.bat selects the x64 toolchain; verify the generated PE below.
 where cl >nul 2>nul
 if errorlevel 1 (
     echo ::error::ERROR: MSVC cl.exe is unavailable after environment setup.
+    echo ::error::VSINSTALL=%VSINSTALL%
+    echo ::error::VCVARS=%VCVARS%
+    echo ::error::VSCMD_VER=%VSCMD_VER%
+    echo ::error::VSCMD_ARG_TGT_ARCH=%VSCMD_ARG_TGT_ARCH%
+    echo ::error::VCINSTALLDIR=%VCINSTALLDIR%
+    echo ::error::VCToolsInstallDir=%VCToolsInstallDir%
+    where cl
     exit /b 1
 )
 where link >nul 2>nul
