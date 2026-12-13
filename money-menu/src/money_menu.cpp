@@ -27,7 +27,7 @@ namespace {
 // UI and actions
 // -----------------------------------------------------------------------------
 
-constexpr DWORD kOpenKey = VK_PRIOR; // Page Up; separate from ViceMenu/Kerosene's F4.
+constexpr DWORD kOpenKey = VK_F8; // F8; the handler blocks it from reaching other game/layer hotkeys.
 constexpr DWORD kPadA = 0x580;
 constexpr DWORD kPadB = 0x581;
 constexpr DWORD kPadDpadUp = 0x588;
@@ -820,7 +820,7 @@ void drawMenu() {
     if (g_pendingCash) {
         drawText("Cash transaction pending...", 0.22f, 0.724f, 0.016f, 0xFFD166FF, 0);
     }
-    drawText("PageUp: hide   Up/Down: select   Enter or A: add   Esc or B: close",
+    drawText("F8: toggle   Up/Down: select   Enter or A: add   Esc or B: close",
              0.22f, 0.775f, 0.014f, 0x91A4B2FF, 0);
 }
 
@@ -828,6 +828,7 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUp
     if (wasDownBefore || isUpNow) return; // react only to a fresh key-down
 
     if (key == kOpenKey) {
+        blockGameKey(static_cast<int>(kOpenKey));
         const bool open = !g_menuOpen.load();
         g_menuOpen.store(open);
         g_events.store(0);
@@ -858,8 +859,8 @@ void processEvents() {
 void scriptMain() {
     keyboardHandlerRegister(onKeyboard);
     g_keyboardRegistered.store(true);
-    logLine("MoneyMenu: loaded. Page Up opens the standalone menu; supported build is 1.0.2.1 only.");
-    showNotification("MoneyMenu loaded: Page Up opens it.");
+    logLine("MoneyMenu: loaded. F8 opens the standalone menu; supported build is 1.0.2.1 only.");
+    showNotification("MoneyMenu loaded: F8 opens it.");
 
     for (;;) {
         processEvents();
