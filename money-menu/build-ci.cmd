@@ -43,10 +43,7 @@ if errorlevel 1 (
     echo ::error::ERROR: Could not configure the preinstalled MSVC x64 environment.
     exit /b 1
 )
-if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" (
-    echo ::error::ERROR: MSVC did not select the x64 target architecture.
-    exit /b 1
-)
+rem vcvars64.bat selects the x64 toolchain; verify the generated PE below.
 where cl >nul 2>nul
 if errorlevel 1 (
     echo ::error::ERROR: MSVC cl.exe is unavailable after environment setup.
@@ -55,6 +52,11 @@ if errorlevel 1 (
 where link >nul 2>nul
 if errorlevel 1 (
     echo ::error::ERROR: MSVC link.exe is unavailable after environment setup.
+    exit /b 1
+)
+where dumpbin >nul 2>nul
+if errorlevel 1 (
+    echo ::error::ERROR: MSVC dumpbin.exe is unavailable after environment setup.
     exit /b 1
 )
 
@@ -80,6 +82,11 @@ if not exist "%PROJECT_DIR%MoneyMenu.asi" (
     echo ::error::ERROR: MSVC returned success but MoneyMenu.asi was not created.
     exit /b 1
 )
+dumpbin /headers "%PROJECT_DIR%MoneyMenu.asi" | findstr /I /C:"8664 machine (x64)" >nul
+if errorlevel 1 (
+    echo ::error::ERROR: MoneyMenu.asi is not an x64 PE binary.
+    exit /b 1
+)
 
-echo BUILD SUCCEEDED: "%PROJECT_DIR%MoneyMenu.asi"
+echo BUILD SUCCEEDED (x64): "%PROJECT_DIR%MoneyMenu.asi"
 exit /b 0
