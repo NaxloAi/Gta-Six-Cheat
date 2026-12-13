@@ -32,13 +32,13 @@ if not defined VSINSTALL (
     exit /b 1
 )
 
-set "VCVARS=%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat"
-if not exist "%VCVARS%" (
-    echo ::error::ERROR: The x64 MSVC environment script is missing: "%VCVARS%"
+set "VSDEVCMD=%VSINSTALL%\Common7\Tools\VsDevCmd.bat"
+if not exist "%VSDEVCMD%" (
+    echo ::error::ERROR: The Visual Studio developer environment script is missing: "%VSDEVCMD%"
     exit /b 1
 )
 
-call "%VCVARS%" -no_logo
+call "%VSDEVCMD%" -no_logo -arch=x64 -host_arch=x64
 if errorlevel 1 (
     echo ::error::ERROR: Could not configure the preinstalled MSVC x64 environment.
     exit /b 1
@@ -48,7 +48,7 @@ where cl >nul 2>nul
 if errorlevel 1 (
     echo ::error::ERROR: MSVC cl.exe is unavailable after environment setup.
     echo ::error::VSINSTALL=%VSINSTALL%
-    echo ::error::VCVARS=%VCVARS%
+    echo ::error::VSDEVCMD=%VSDEVCMD%
     echo ::error::VSCMD_VER=%VSCMD_VER%
     echo ::error::VSCMD_ARG_TGT_ARCH=%VSCMD_ARG_TGT_ARCH%
     echo ::error::VCINSTALLDIR=%VCINSTALLDIR%
