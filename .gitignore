@@ -1,0 +1,11 @@
+# MoneyMenu build output and MSVC intermediates
+**/*.asi
+**/*.obj
+**/*.exp
+**/*.pdb
+**/*.ilk
+**/*.idb
+**/*.tlog/
+
+# User-requested source bundle is an output, not a Git-tracked file
+/MoneyMenu-source.zip
