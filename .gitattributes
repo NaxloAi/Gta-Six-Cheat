@@ -1,0 +1,5 @@
+# Keep Windows batch files in CRLF on checkout while storing normalized text in Git.
+*.cmd text eol=crlf
+
+# Preserve the bundled third-party license file verbatim, including its source EOF whitespace.
+money-menu/SDK/LICENSE-nativedb -whitespace
