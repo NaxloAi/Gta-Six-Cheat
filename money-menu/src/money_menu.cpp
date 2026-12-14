@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <string>
 #include <type_traits>
 
@@ -27,8 +28,25 @@ namespace {
 // UI and actions
 // -----------------------------------------------------------------------------
 
-constexpr DWORD kOpenKey = VK_PRIOR; // Page Up is free in ViceHook's VODKA/layer hotkeys.
-constexpr DWORD kLegacyOpenKey = VK_F8; // Retained as an alias, but VODKA may consume F8 for its own hotkeys.
+struct OpenKeyChoice {
+    const wchar_t* name;
+    DWORD virtualKey;
+    const char* label;
+};
+
+constexpr OpenKeyChoice kOpenKeyChoices[] = {
+    {L"F1", VK_F1, "F1"}, {L"F2", VK_F2, "F2"}, {L"F3", VK_F3, "F3"},
+    {L"F4", VK_F4, "F4"}, {L"F5", VK_F5, "F5"}, {L"F6", VK_F6, "F6"},
+    {L"F7", VK_F7, "F7"}, {L"F8", VK_F8, "F8"}, {L"F9", VK_F9, "F9"},
+    {L"F10", VK_F10, "F10"}, {L"F11", VK_F11, "F11"}, {L"F12", VK_F12, "F12"},
+    {L"INSERT", VK_INSERT, "INSERT"}, {L"HOME", VK_HOME, "HOME"},
+    {L"END", VK_END, "END"}, {L"PAGE UP", VK_PRIOR, "PAGE UP"},
+    {L"PAGE DOWN", VK_NEXT, "PAGE DOWN"}
+};
+
+DWORD g_openKey = VK_F1;
+std::string g_openKeyName = "F1";
+HMODULE g_pluginModule = nullptr;
 constexpr DWORD kPadA = 0x580;
 constexpr DWORD kPadB = 0x581;
 constexpr DWORD kPadDpadUp = 0x588;
@@ -64,14 +82,16 @@ constexpr int kWalletPresetCount = 8;
 constexpr int kActionCount = static_cast<int>(sizeof(kActions) / sizeof(kActions[0]));
 constexpr int kBankPresetCount = kActionCount - kWalletPresetCount;
 constexpr int kVisibleRows = 8;
-static_assert(kWalletPresetCount == 8, "Wallet tab label and preset count must match");
-static_assert(kBankPresetCount == 21, "BuckMe tab label and preset count must match");
+static_assert(kWalletPresetCount == 8, "Wallet base preset count changed");
+static_assert(kBankPresetCount == 21, "BuckMe base preset count changed");
 
 std::atomic<bool> g_menuOpen{false};
 std::atomic<std::uint32_t> g_events{0};
 std::atomic<bool> g_keyboardRegistered{false};
 int g_selection = 0;
 int g_activeTab = 0; // 0 = wallet, 1 = BuckMe bank
+std::int64_t g_customWalletAmount = 7500;
+std::int64_t g_customBankAmount = 2000000;
 
 std::string g_walletText = "N/A";
 std::string g_bankText = "N/A";
@@ -79,12 +99,20 @@ std::string g_statusText = "Waiting for Story Mode...";
 std::uint64_t g_nextBalanceRefresh = 0;
 
 int activePresetCount() {
-    return g_activeTab == 0 ? kWalletPresetCount : kBankPresetCount;
+    return g_activeTab == 0 ? kWalletPresetCount + 1 : kBankPresetCount + 1;
 }
 
-const MenuAction& selectedAction() {
-    const int offset = g_activeTab == 0 ? 0 : kWalletPresetCount;
-    return kActions[offset + g_selection];
+MenuAction presetAt(int index) {
+    if (g_activeTab == 0) {
+        if (index == kWalletPresetCount) return {false, g_customWalletAmount};
+        return kActions[index];
+    }
+    if (index == kBankPresetCount) return {true, g_customBankAmount};
+    return kActions[kWalletPresetCount + index];
+}
+
+MenuAction selectedAction() {
+    return presetAt(g_selection);
 }
 
 // -----------------------------------------------------------------------------
@@ -745,7 +773,7 @@ void runSelectedAction() {
     }
     if (g_selection < 0 || g_selection >= activePresetCount()) return;
 
-    const MenuAction& action = selectedAction();
+    const MenuAction action = selectedAction();
     if (!action.bank) {
         const Outcome out = startCashCredit(action.amount);
         if (out.code == ResultCode::Pending) {
@@ -827,8 +855,9 @@ void refreshBalances() {
     g_statusText = "Build 1.0.2.1 verified. Story Mode only; all buttons ADD money.";
 }
 
-std::string actionLabel(const MenuAction& action) {
+std::string actionLabel(const MenuAction& action, bool custom) {
     const std::string amount = std::string("+ ") + formatMoney(action.amount);
+    if (custom) return std::string("CUSTOM  |  ") + amount;
     return action.bank && action.amount == 999999999 ? std::string("MAX  |  ") + amount : amount;
 }
 
@@ -867,9 +896,9 @@ void drawMenu() {
     const std::uint32_t bankTabColor = bankTab ? 0x183A52F5 : 0x121D29F5;
     drawRect(0.18f, 0.370f, 0.30f, 0.046f, walletTabColor);
     drawRect(0.50f, 0.370f, 0.30f, 0.046f, bankTabColor);
-    drawText("WALLET PRESETS  08", 0.33f, 0.384f, 0.014f,
+    drawText("WALLET PRESETS  09", 0.33f, 0.384f, 0.014f,
              bankTab ? 0x91A4B7FF : 0x78F0C5FF, 1);
-    drawText("BUCKME PRESETS  21", 0.65f, 0.384f, 0.014f,
+    drawText("BUCKME PRESETS  22", 0.65f, 0.384f, 0.014f,
              bankTab ? 0x77CCFFFF : 0x91A4B7FF, 1);
 
     drawText(bankTab ? "Choose an amount to add to BuckMe" : "Choose an amount to add to pocket cash",
@@ -884,13 +913,13 @@ void drawMenu() {
         const int index = first + row;
         if (index >= count) break;
         const float y = top + row * rowHeight;
-        const int actionOffset = bankTab ? kWalletPresetCount : 0;
-        const MenuAction& rowAction = kActions[actionOffset + index];
+        const MenuAction rowAction = presetAt(index);
+        const bool custom = index == (bankTab ? kBankPresetCount : kWalletPresetCount);
         const bool selected = index == g_selection;
         drawRect(0.18f, y, 0.62f, 0.038f,
                  selected ? (bankTab ? 0x17364BF5 : 0x173C32F5) : 0x0D151FF0);
         if (selected) drawRect(0.18f, y, 0.004f, 0.038f, bankTab ? 0x54B8F0FF : 0x49D6AFFF);
-        const std::string label = actionLabel(rowAction);
+        const std::string label = actionLabel(rowAction, custom);
         drawText(label.c_str(), 0.205f, y + 0.008f, 0.016f,
                  selected ? 0xF5FAFFFF : 0xC0CDD8FF, 0);
         drawText(selected ? "ENTER TO ADD" : "ADD", 0.785f, y + 0.011f, 0.010f,
@@ -901,14 +930,14 @@ void drawMenu() {
         drawText("WALLET TRANSACTION PENDING...", 0.19f, 0.817f, 0.012f, 0xFFD166FF, 0);
     }
     drawRect(0.18f, 0.846f, 0.62f, 0.0015f, 0x314050C0);
-    drawText("PAGE UP / F8  toggle     LEFT / RIGHT  category     UP / DOWN  preset     ENTER  add     ESC  close",
-             0.19f, 0.866f, 0.011f, 0x91A4B7FF, 0);
+    const std::string keyHelp = g_openKeyName + "  toggle     LEFT / RIGHT  category     UP / DOWN  preset     ENTER  add     ESC  close";
+    drawText(keyHelp.c_str(), 0.19f, 0.866f, 0.011f, 0x91A4B7FF, 0);
 }
 
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
     if (wasDownBefore || isUpNow) return; // react only to a fresh key-down
 
-    if (key == kOpenKey || key == kLegacyOpenKey) {
+    if (key == g_openKey) {
         blockGameKey(static_cast<int>(key));
         const bool open = !g_menuOpen.load();
         g_menuOpen.store(open);
@@ -948,11 +977,73 @@ void processEvents() {
     if (events & kEventSelect) runSelectedAction();
 }
 
+void loadMenuSettings() {
+    wchar_t modulePath[MAX_PATH]{};
+    const DWORD pathLength = g_pluginModule ? GetModuleFileNameW(g_pluginModule, modulePath, MAX_PATH) : 0;
+    if (pathLength == 0 || pathLength >= MAX_PATH) {
+        logLine("MoneyMenu: could not find plugin folder; defaults will be used (F1)");
+        return;
+    }
+
+    std::wstring settingsPath(modulePath, pathLength);
+    const std::size_t separator = settingsPath.find_last_of(L"\\/");
+    if (separator == std::wstring::npos) {
+        logLine("MoneyMenu: could not locate MoneyMenu.ini; defaults will be used (F1)");
+        return;
+    }
+    settingsPath.resize(separator + 1);
+    settingsPath += L"MoneyMenu.ini";
+
+    wchar_t configuredKey[32]{};
+    GetPrivateProfileStringW(L"MoneyMenu", L"OpenKey", L"F1", configuredKey,
+                              static_cast<DWORD>(sizeof(configuredKey) / sizeof(configuredKey[0])),
+                              settingsPath.c_str());
+    bool foundKey = false;
+    for (const OpenKeyChoice& choice : kOpenKeyChoices) {
+        if (_wcsicmp(configuredKey, choice.name) == 0) {
+            g_openKey = choice.virtualKey;
+            g_openKeyName = choice.label;
+            foundKey = true;
+            break;
+        }
+    }
+    if (!foundKey) {
+        g_openKey = VK_F1;
+        g_openKeyName = "F1";
+        logLine("MoneyMenu: invalid OpenKey in MoneyMenu.ini; using F1");
+    }
+
+    wchar_t amountText[32]{};
+    wchar_t* amountEnd = nullptr;
+    GetPrivateProfileStringW(L"MoneyMenu", L"CustomWalletAmount", L"7500", amountText,
+                              static_cast<DWORD>(sizeof(amountText) / sizeof(amountText[0])),
+                              settingsPath.c_str());
+    const long long walletAmount = std::wcstoll(amountText, &amountEnd, 10);
+    if (amountEnd != amountText && *amountEnd == L'\0' && walletAmount >= 1 && walletAmount <= kWalletCap)
+        g_customWalletAmount = walletAmount;
+    else
+        logLine("MoneyMenu: invalid CustomWalletAmount; using default $7,500");
+
+    amountEnd = nullptr;
+    GetPrivateProfileStringW(L"MoneyMenu", L"CustomBankAmount", L"2000000", amountText,
+                              static_cast<DWORD>(sizeof(amountText) / sizeof(amountText[0])),
+                              settingsPath.c_str());
+    const long long bankAmount = std::wcstoll(amountText, &amountEnd, 10);
+    if (amountEnd != amountText && *amountEnd == L'\0' && bankAmount >= 1 && bankAmount <= kBuckMeCap)
+        g_customBankAmount = bankAmount;
+    else
+        logLine("MoneyMenu: invalid CustomBankAmount; using default $2,000,000");
+}
+
 void scriptMain() {
+    loadMenuSettings();
     keyboardHandlerRegister(onKeyboard);
     g_keyboardRegistered.store(true);
-    logLine("MoneyMenu: loaded. Page Up opens the standalone menu; F8 is also accepted but may conflict with VODKA hotkeys.");
-    showNotification("MoneyMenu loaded: Page Up opens it (F8 alias).");
+    char line[160]{};
+    std::snprintf(line, sizeof(line), "MoneyMenu: loaded. %s opens the standalone menu.", g_openKeyName.c_str());
+    logLine(line);
+    const std::string notice = std::string("MoneyMenu loaded: ") + g_openKeyName + " opens it.";
+    showNotification(notice.c_str());
 
     for (;;) {
         processEvents();
@@ -969,6 +1060,7 @@ void scriptMain() {
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
+        g_pluginModule = module;
         DisableThreadLibraryCalls(module);
         scriptRegister(module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {

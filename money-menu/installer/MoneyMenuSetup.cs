@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -38,6 +39,13 @@ namespace MoneyMenuSetup
         private readonly Label subtitle;
         private readonly Label modeLabel;
         private readonly Label folderLabel;
+        private readonly Label openKeyLabel;
+        private readonly Label customWalletLabel;
+        private readonly Label customBankLabel;
+        private readonly Label settingsHintLabel;
+        private readonly ComboBox openKeyBox;
+        private readonly NumericUpDown customWalletAmountBox;
+        private readonly NumericUpDown customBankAmountBox;
         private readonly Label statusLabel;
         private readonly Label footerLabel;
         private readonly TextBox folderBox;
@@ -70,7 +78,7 @@ namespace MoneyMenuSetup
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = true;
-            ClientSize = new Size(820, 570);
+            ClientSize = new Size(820, 610);
             BackColor = Color.FromArgb(10, 15, 28);
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
             Icon = SystemIcons.Application;
@@ -102,7 +110,7 @@ namespace MoneyMenuSetup
             card = new Panel();
             card.BackColor = Color.FromArgb(224, 17, 25, 42);
             card.Location = new Point(34, 112);
-            card.Size = new Size(752, 408);
+            card.Size = new Size(752, 438);
             card.BorderStyle = BorderStyle.FixedSingle;
             backdrop.Controls.Add(card);
 
@@ -123,7 +131,7 @@ namespace MoneyMenuSetup
             folderBox.BackColor = Color.FromArgb(11, 18, 31);
             folderBox.ForeColor = Color.White;
             folderBox.BorderStyle = BorderStyle.FixedSingle;
-            folderBox.TextChanged += delegate { RefreshStatus(); };
+            folderBox.TextChanged += delegate { RefreshStatus(); LoadSettingsForRoot(); };
             card.Controls.Add(folderBox);
 
             browseButton = MakeButton("Browse", Color.FromArgb(41, 65, 89), 148, 34);
@@ -131,14 +139,72 @@ namespace MoneyMenuSetup
             browseButton.Click += BrowseFolder;
             card.Controls.Add(browseButton);
 
+            openKeyLabel = MakeLabel("Menu open key", 9.5f, FontStyle.Bold, Color.WhiteSmoke);
+            openKeyLabel.Location = new Point(26, 148);
+            openKeyLabel.Size = new Size(190, 22);
+            card.Controls.Add(openKeyLabel);
+
+            customWalletLabel = MakeLabel("Custom wallet preset (max $20,000)", 9.5f, FontStyle.Bold, Color.WhiteSmoke);
+            customWalletLabel.Location = new Point(240, 148);
+            customWalletLabel.Size = new Size(210, 22);
+            card.Controls.Add(customWalletLabel);
+
+            customBankLabel = MakeLabel("Custom BuckMe preset (max $999,999,999)", 9.5f, FontStyle.Bold, Color.WhiteSmoke);
+            customBankLabel.Location = new Point(465, 148);
+            customBankLabel.Size = new Size(250, 22);
+            card.Controls.Add(customBankLabel);
+
+            openKeyBox = new ComboBox();
+            openKeyBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            openKeyBox.Items.AddRange(new object[] {
+                "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+                "INSERT", "HOME", "END", "PAGE UP", "PAGE DOWN"
+            });
+            openKeyBox.SelectedItem = "F1";
+            openKeyBox.Location = new Point(26, 171);
+            openKeyBox.Size = new Size(190, 30);
+            openKeyBox.Font = new Font("Segoe UI", 10f, FontStyle.Regular);
+            openKeyBox.BackColor = Color.FromArgb(11, 18, 31);
+            openKeyBox.ForeColor = Color.White;
+            card.Controls.Add(openKeyBox);
+
+            customWalletAmountBox = new NumericUpDown();
+            customWalletAmountBox.Minimum = 1;
+            customWalletAmountBox.Maximum = 20000;
+            customWalletAmountBox.Value = 7500;
+            customWalletAmountBox.ThousandsSeparator = true;
+            customWalletAmountBox.Location = new Point(240, 171);
+            customWalletAmountBox.Size = new Size(190, 30);
+            customWalletAmountBox.Font = new Font("Segoe UI", 10f, FontStyle.Regular);
+            customWalletAmountBox.BackColor = Color.FromArgb(11, 18, 31);
+            customWalletAmountBox.ForeColor = Color.White;
+            card.Controls.Add(customWalletAmountBox);
+
+            customBankAmountBox = new NumericUpDown();
+            customBankAmountBox.Minimum = 1;
+            customBankAmountBox.Maximum = 999999999;
+            customBankAmountBox.Value = 2000000;
+            customBankAmountBox.ThousandsSeparator = true;
+            customBankAmountBox.Location = new Point(465, 171);
+            customBankAmountBox.Size = new Size(250, 30);
+            customBankAmountBox.Font = new Font("Segoe UI", 10f, FontStyle.Regular);
+            customBankAmountBox.BackColor = Color.FromArgb(11, 18, 31);
+            customBankAmountBox.ForeColor = Color.White;
+            card.Controls.Add(customBankAmountBox);
+
+            settingsHintLabel = MakeLabel("Install saves settings to MoneyMenu.ini. F1 is default; choose another key if VODKA uses it.", 8.5f, FontStyle.Regular, Color.FromArgb(142, 170, 188));
+            settingsHintLabel.Location = new Point(27, 207);
+            settingsHintLabel.Size = new Size(690, 22);
+            card.Controls.Add(settingsHintLabel);
+
             statusLabel = MakeLabel("", 9.5f, FontStyle.Regular, Color.FromArgb(192, 209, 220));
-            statusLabel.Location = new Point(27, 155);
-            statusLabel.Size = new Size(690, 68);
+            statusLabel.Location = new Point(27, 233);
+            statusLabel.Size = new Size(690, 47);
             statusLabel.AutoEllipsis = true;
             card.Controls.Add(statusLabel);
 
             progress = new ProgressBar();
-            progress.Location = new Point(26, 235);
+            progress.Location = new Point(26, 291);
             progress.Size = new Size(690, 13);
             progress.Style = ProgressBarStyle.Marquee;
             progress.MarqueeAnimationSpeed = 22;
@@ -146,34 +212,34 @@ namespace MoneyMenuSetup
             card.Controls.Add(progress);
 
             aboutButton = MakeButton("About / licenses", Color.FromArgb(36, 54, 75), 178, 39);
-            aboutButton.Location = new Point(26, 310);
+            aboutButton.Location = new Point(26, 345);
             aboutButton.Click += ShowAbout;
             card.Controls.Add(aboutButton);
 
             removeButton = MakeButton("Remove MoneyMenu", Color.FromArgb(77, 42, 58), 190, 44);
-            removeButton.Location = new Point(220, 305);
+            removeButton.Location = new Point(220, 340);
             removeButton.Click += RemovePlugin;
             card.Controls.Add(removeButton);
 
             installButton = MakeButton("Install", Color.FromArgb(7, 161, 150), 250, 48);
-            installButton.Location = new Point(466, 302);
+            installButton.Location = new Point(466, 337);
             installButton.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
             installButton.Click += InstallPlugin;
             card.Controls.Add(installButton);
 
             footerLabel = MakeLabel("Installs only to VODKA\\mods. Original game files remain untouched.", 8.5f, FontStyle.Regular, Color.FromArgb(165, 180, 192));
-            footerLabel.Location = new Point(38, 530);
+            footerLabel.Location = new Point(38, 572);
             footerLabel.Size = new Size(520, 24);
             backdrop.Controls.Add(footerLabel);
 
             openModsButton = MakeButton("Open mods folder", Color.FromArgb(36, 54, 75), 170, 36);
-            openModsButton.Location = new Point(588, 526);
+            openModsButton.Location = new Point(588, 568);
             openModsButton.Visible = false;
             openModsButton.Click += OpenModsFolder;
             backdrop.Controls.Add(openModsButton);
 
             closeButton = MakeButton("Close", Color.FromArgb(36, 54, 75), 90, 36);
-            closeButton.Location = new Point(700, 526);
+            closeButton.Location = new Point(700, 568);
             closeButton.Click += delegate { Close(); };
             backdrop.Controls.Add(closeButton);
 
@@ -242,6 +308,10 @@ namespace MoneyMenuSetup
                 ? T("OFFLINE INSTALLER  •  bundled " + bundledVersion, "نصب آفلاین  •  نسخهٔ همراه " + bundledVersion)
                 : T("ONLINE INSTALLER  •  downloads the latest release", "نصب آنلاین  •  دریافت آخرین نسخهٔ انتشار");
             folderLabel.Text = T("Select the VODKA folder (the folder containing vodka.exe)", "پوشهٔ VODKA را انتخاب کنید (پوشه‌ای که vodka.exe در آن است)");
+            openKeyLabel.Text = T("Menu open key", "کلید بازکردن منو");
+            customWalletLabel.Text = T("Custom wallet preset (max $20,000)", "مبلغ سفارشی کیف پول (حداکثر $20,000)");
+            customBankLabel.Text = T("Custom BuckMe preset (max $999,999,999)", "مبلغ سفارشی BuckMe (حداکثر $999,999,999)");
+            settingsHintLabel.Text = T("Install saves settings to MoneyMenu.ini. F1 is default; choose another key if VODKA uses it.", "تنظیمات با نصب در MoneyMenu.ini ذخیره می‌شوند. کلید پیش‌فرض F1 است؛ اگر VODKA از آن استفاده می‌کند، کلید دیگری انتخاب کنید.");
             browseButton.Text = T("Browse…", "انتخاب پوشه…");
             installButton.Text = T("Install", "نصب");
             removeButton.Text = T("Remove MoneyMenu", "حذف MoneyMenu");
@@ -252,6 +322,64 @@ namespace MoneyMenuSetup
             englishButton.BackColor = persian ? Color.FromArgb(36, 54, 75) : Color.FromArgb(7, 115, 122);
             persianButton.BackColor = persian ? Color.FromArgb(7, 115, 122) : Color.FromArgb(36, 54, 75);
             RefreshStatus();
+        }
+
+        private void LoadSettingsForRoot()
+        {
+            if (openKeyBox == null || customWalletAmountBox == null || customBankAmountBox == null) return;
+            string root = folderBox.Text.Trim().Trim('"');
+            if (String.IsNullOrEmpty(root) || !File.Exists(Path.Combine(root, "vodka.exe"))) return;
+
+            openKeyBox.SelectedItem = "F1";
+            customWalletAmountBox.Value = 7500;
+            customBankAmountBox.Value = 2000000;
+            string path = Path.Combine(root, "mods", "MoneyMenu.ini");
+            if (!File.Exists(path)) return;
+            string[] lines;
+            try { lines = File.ReadAllLines(path, Encoding.UTF8); }
+            catch { return; }
+
+            bool inSection = false;
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line.StartsWith(";", StringComparison.Ordinal) || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                if (line.StartsWith("[", StringComparison.Ordinal) && line.EndsWith("]", StringComparison.Ordinal))
+                {
+                    inSection = String.Equals(line.Substring(1, line.Length - 2).Trim(), "MoneyMenu", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                if (!inSection) continue;
+                int equals = line.IndexOf('=');
+                if (equals <= 0) continue;
+                string name = line.Substring(0, equals).Trim();
+                string value = line.Substring(equals + 1).Trim();
+                if (String.Equals(name, "OpenKey", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (object choice in openKeyBox.Items)
+                    {
+                        if (String.Equals(Convert.ToString(choice), value, StringComparison.OrdinalIgnoreCase))
+                        {
+                            openKeyBox.SelectedItem = choice;
+                            break;
+                        }
+                    }
+                }
+                else if (String.Equals(name, "CustomWalletAmount", StringComparison.OrdinalIgnoreCase))
+                {
+                    long amount;
+                    if (Int64.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out amount) &&
+                        amount >= 1 && amount <= 20000)
+                        customWalletAmountBox.Value = amount;
+                }
+                else if (String.Equals(name, "CustomBankAmount", StringComparison.OrdinalIgnoreCase))
+                {
+                    long amount;
+                    if (Int64.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out amount) &&
+                        amount >= 1 && amount <= 999999999)
+                        customBankAmountBox.Value = amount;
+                }
+            }
         }
 
         private void BrowseFolder(object sender, EventArgs e)
@@ -352,9 +480,14 @@ namespace MoneyMenuSetup
             if (worker.IsBusy) return;
             installButton.Enabled = false;
             browseButton.Enabled = false;
+            openKeyBox.Enabled = false;
+            customWalletAmountBox.Enabled = false;
+            customBankAmountBox.Enabled = false;
             progress.Visible = true;
             statusLabel.Text = T("Preparing installation…", "آماده‌سازی نصب…");
-            worker.RunWorkerAsync(new InstallArguments(root, replaceRuntime));
+            worker.RunWorkerAsync(new InstallArguments(root, replaceRuntime,
+                Convert.ToString(openKeyBox.SelectedItem), (long)customWalletAmountBox.Value,
+                (long)customBankAmountBox.Value));
         }
 
         private void DoInstall(object sender, DoWorkEventArgs e)
@@ -392,10 +525,16 @@ namespace MoneyMenuSetup
             if (!File.Exists(runtimePath) || args.ReplaceRuntime)
                 WriteWithBackup(runtimePath, runtime);
 
+            string settings = "[MoneyMenu]\r\n" +
+                "OpenKey=" + args.OpenKey + "\r\n" +
+                "CustomWalletAmount=" + args.CustomWalletAmount.ToString(CultureInfo.InvariantCulture) + "\r\n" +
+                "CustomBankAmount=" + args.CustomBankAmount.ToString(CultureInfo.InvariantCulture) + "\r\n";
+            WriteWithBackup(Path.Combine(mods, "MoneyMenu.ini"), Encoding.ASCII.GetBytes(settings));
+
             string pluginPath = Path.Combine(mods, "MoneyMenu.asi");
             WriteWithBackup(pluginPath, plugin);
             completedModsFolder = mods;
-            e.Result = new InstallResult(pluginVersion, mods);
+            e.Result = new InstallResult(pluginVersion, mods, args.OpenKey);
         }
 
         private void InstallProgress(object sender, ProgressChangedEventArgs e)
@@ -408,6 +547,9 @@ namespace MoneyMenuSetup
         {
             progress.Visible = false;
             browseButton.Enabled = true;
+            openKeyBox.Enabled = true;
+            customWalletAmountBox.Enabled = true;
+            customBankAmountBox.Enabled = true;
             installButton.Enabled = true;
             if (e.Error != null)
             {
@@ -416,11 +558,12 @@ namespace MoneyMenuSetup
                 return;
             }
             InstallResult result = (InstallResult)e.Result;
-            statusLabel.Text = T("Installed " + result.Version + " to " + result.ModsFolder, "نسخهٔ " + result.Version + " در " + result.ModsFolder + " نصب شد.");
+            statusLabel.Text = T("Installed " + result.Version + " to " + result.ModsFolder + " (open key: " + result.OpenKey + ")",
+                                 "نسخهٔ " + result.Version + " در " + result.ModsFolder + " نصب شد (کلید بازکردن: " + result.OpenKey + ").");
             openModsButton.Visible = true;
             MessageBox.Show(this,
-                T("MoneyMenu " + result.Version + " is installed. Close and restart VODKA before launching Story Mode. The plugin is for offline Story Mode only.",
-                  "MoneyMenu نسخهٔ " + result.Version + " نصب شد. پیش از اجرای Story Mode، VODKA را ببندید و دوباره اجرا کنید. این افزونه فقط برای Story Mode آفلاین است."),
+                T("MoneyMenu " + result.Version + " is installed. Open key: " + result.OpenKey + ". Your key and custom presets were saved in MoneyMenu.ini. Close and restart VODKA before launching offline Story Mode.",
+                  "MoneyMenu نسخهٔ " + result.Version + " نصب شد. کلید بازکردن: " + result.OpenKey + ". کلید و presetهای سفارشی در MoneyMenu.ini ذخیره شدند. پیش از اجرای Story Mode آفلاین، VODKA را ببندید و دوباره اجرا کنید."),
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -573,7 +716,7 @@ namespace MoneyMenuSetup
                 return;
             }
             DialogResult answer = MessageBox.Show(this,
-                T("Remove only MoneyMenu.asi? ViceHook.dll and all other mods will be left untouched.", "فقط MoneyMenu.asi حذف شود؟ ViceHook.dll و بقیهٔ مودها دست‌نخورده می‌مانند."),
+                T("Remove only MoneyMenu.asi? MoneyMenu.ini settings, ViceHook.dll and all other mods will be left untouched.", "فقط MoneyMenu.asi حذف شود؟ تنظیمات MoneyMenu.ini، فایل ViceHook.dll و بقیهٔ مودها دست‌نخورده می‌مانند."),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
             try
@@ -620,14 +763,30 @@ namespace MoneyMenuSetup
     {
         public readonly string Root;
         public readonly bool ReplaceRuntime;
-        public InstallArguments(string root, bool replaceRuntime) { Root = root; ReplaceRuntime = replaceRuntime; }
+        public readonly string OpenKey;
+        public readonly long CustomWalletAmount;
+        public readonly long CustomBankAmount;
+        public InstallArguments(string root, bool replaceRuntime, string openKey, long customWalletAmount, long customBankAmount)
+        {
+            Root = root;
+            ReplaceRuntime = replaceRuntime;
+            OpenKey = openKey;
+            CustomWalletAmount = customWalletAmount;
+            CustomBankAmount = customBankAmount;
+        }
     }
 
     internal sealed class InstallResult
     {
         public readonly string Version;
         public readonly string ModsFolder;
-        public InstallResult(string version, string modsFolder) { Version = version; ModsFolder = modsFolder; }
+        public readonly string OpenKey;
+        public InstallResult(string version, string modsFolder, string openKey)
+        {
+            Version = version;
+            ModsFolder = modsFolder;
+            OpenKey = openKey;
+        }
     }
 
     internal sealed class DownloadedRelease
